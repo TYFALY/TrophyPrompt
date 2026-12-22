@@ -82,7 +82,9 @@ dotnet run --project TrophyPrompt.csproj -c Release
 - **Zero external deps** — `TROPHYParser`, `BigEndianTool`, `pfdtool` all vendored in `/vendor`
 - **Smart import** — Matches by trophy ID, falls back to name, applies the platinum last, and lists anything it had to reject
 - **Drag & drop** — Drop a trophy folder on the window to open it
-- **Keyboard shortcuts** — `Ctrl+O` open · `Ctrl+S` save · `Ctrl+E` export JSON · `Ctrl+I` import JSON · `Ctrl+W` close
+- **Undo / redo** — every edit, batch and import is one step (`Ctrl+Z` / `Ctrl+Y`, or the **Edit** menu), up to 50 deep
+- **Keyboard shortcuts** — `Ctrl+O` open · `Ctrl+S` save · `Ctrl+E` export JSON · `Ctrl+I` import JSON · `Ctrl+W` close · `Ctrl+Z` undo · `Ctrl+Y` redo
+- **Correct local times** — unlock times follow your time zone's real offset, including daylight saving and half-hour zones
 - **LLM-ready export** — JSON includes system prompt that enforces chronological order, platinum last
 - **Batch toolbar** — Edit multiple trophies at once
 - **Animated wave header** — Because life's too short for boring UIs

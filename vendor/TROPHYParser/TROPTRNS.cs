@@ -345,6 +345,37 @@ namespace TROPHYParser
             }
         }
 
+        // Deep copy of everything an edit can change, for undo. The structs
+        // hold byte arrays that setters change in place, so a plain list copy
+        // would share them; a byte round-trip copies them.
+        public sealed class Snapshot
+        {
+            internal List<TrophyInfo> Infos;
+            internal int AllGet;
+        }
+
+        public Snapshot CreateSnapshot()
+        {
+            var infos = new List<TrophyInfo>(trophyInfoTable.Count);
+            foreach (TrophyInfo ti in trophyInfoTable)
+            {
+                infos.Add(ti.StructToBytes().ToStruct<TrophyInfo>());
+            }
+            return new Snapshot { Infos = infos, AllGet = AllGetTrophysCount };
+        }
+
+        public void RestoreSnapshot(Snapshot snapshot)
+        {
+            if (snapshot == null)
+                throw new ArgumentNullException(nameof(snapshot));
+            trophyInfoTable = new List<TrophyInfo>(snapshot.Infos.Count);
+            foreach (TrophyInfo ti in snapshot.Infos)
+            {
+                trophyInfoTable.Add(ti.StructToBytes().ToStruct<TrophyInfo>());
+            }
+            AllGetTrophysCount = snapshot.AllGet;
+        }
+
         public TrophyInfo? this[int TrophyID]
         {
             get
@@ -562,7 +593,7 @@ namespace TROPHYParser
                 get
                 {
                     DateTime dt = new DateTime(BitConverter.ToInt64(_getTime, 0).ChangeEndian() * 10);
-                    return dt.AddHours(TimeZoneInfo.Local.BaseUtcOffset.Hours);
+                    return PsTime.ToLocal(dt);
                 }
                 set
                 {
@@ -572,7 +603,7 @@ namespace TROPHYParser
                     }
                     else
                     {
-                        long tmp = value.AddHours(-TimeZoneInfo.Local.BaseUtcOffset.Hours).Ticks;
+                        long tmp = PsTime.ToUtc(value).Ticks;
                         Array.Copy(BitConverter.GetBytes((tmp / 10).ChangeEndian()), 0, _getTime, 0, 8);
                         Array.Copy(BitConverter.GetBytes((tmp / 10).ChangeEndian()), 0, _getTime, 8, 8);
                     }

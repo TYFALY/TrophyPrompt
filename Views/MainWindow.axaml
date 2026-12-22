@@ -14,6 +14,9 @@
     <KeyBinding Gesture="Ctrl+E" Command="{Binding ExportJsonCommand}" />
     <KeyBinding Gesture="Ctrl+I" Command="{Binding ImportJsonCommand}" />
     <KeyBinding Gesture="Ctrl+W" Command="{Binding CloseFileCommand}" />
+    <KeyBinding Gesture="Ctrl+Z" Command="{Binding UndoCommand}" />
+    <KeyBinding Gesture="Ctrl+Y" Command="{Binding RedoCommand}" />
+    <KeyBinding Gesture="Ctrl+Shift+Z" Command="{Binding RedoCommand}" />
   </Window.KeyBindings>
   <Window.Styles>
     <Style Selector="TextBlock.metaLabel">
@@ -73,6 +76,10 @@
         <MenuItem Header="_Close file" Command="{Binding CloseFileCommand}" IsEnabled="{Binding IsOpen}" />
         <Separator />
         <MenuItem Header="E_xit" Click="OnExitClick" />
+      </MenuItem>
+      <MenuItem Header="_Edit">
+        <MenuItem Header="_Undo" Command="{Binding UndoCommand}" IsEnabled="{Binding CanUndo}" InputGesture="Ctrl+Z" />
+        <MenuItem Header="_Redo" Command="{Binding RedoCommand}" IsEnabled="{Binding CanRedo}" InputGesture="Ctrl+Y" />
       </MenuItem>
       <MenuItem Header="_Refresh" Command="{Binding RefreshCommand}" IsEnabled="{Binding IsOpen}" />
     </Menu>

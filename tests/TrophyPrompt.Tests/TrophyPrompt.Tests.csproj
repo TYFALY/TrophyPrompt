@@ -12,6 +12,11 @@
     <Compile Include="../../Core/ImportOrder.cs" Link="Linked/ImportOrder.cs" />
     <Compile Include="../../Core/TrophyUtility.cs" Link="Linked/TrophyUtility.cs" />
     <Compile Include="../../Models/TrophyDto.cs" Link="Linked/TrophyDto.cs" />
+    <Compile Include="../../Core/UndoHistory.cs" Link="Linked/UndoHistory.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../vendor/TROPHYParser/TROPHYParser.csproj" />
   </ItemGroup>
 
   <ItemGroup>

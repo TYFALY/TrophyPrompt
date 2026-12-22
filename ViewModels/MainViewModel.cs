@@ -54,6 +54,26 @@ namespace TrophyPrompt.ViewModels
         // while pfdtool still ran wrote the same temp files concurrently.
         private readonly System.Threading.SemaphoreSlim _saveLock = new System.Threading.SemaphoreSlim(1, 1);
 
+        // Undo/redo of edits: whole-table snapshots of TROPTRNS + TROPUSR,
+        // taken before every user-level edit (a batch is one step).
+        private sealed class EditState
+        {
+            public TROPTRNS.Snapshot Trns;
+            public TROPUSR.Snapshot Usr;
+        }
+
+        private readonly UndoHistory<EditState> _history = new UndoHistory<EditState>(50);
+
+        public bool CanUndo
+        {
+            get { return _isOpen && _history.CanUndo; }
+        }
+
+        public bool CanRedo
+        {
+            get { return _isOpen && _history.CanRedo; }
+        }
+
         [ObservableProperty]
         private string _lastBackupPath = string.Empty;
 
@@ -441,6 +461,8 @@ namespace TrophyPrompt.ViewModels
                             return;
                         }
                         _isOpen = true;
+                        _history.Clear();
+                        NotifyUndoChanged();
                         CurrentFolder = folder;
                         RandomStartTime = _ps3Time;
                         RandomEndTimeProp = _randomEndTime;
@@ -771,6 +793,7 @@ namespace TrophyPrompt.ViewModels
                 error = verr;
                 return false;
             }
+            EditState before = BeginUndoStep();
             try
             {
                 _tpsn.PutTrophy(trophyId, _tusr.trophyTypeTable[trophyId].Type, time);
@@ -781,6 +804,7 @@ namespace TrophyPrompt.ViewModels
             }
             catch (Exception ex)
             {
+                RollBack(before);
                 error = ex.Message;
                 return false;
             }
@@ -800,6 +824,7 @@ namespace TrophyPrompt.ViewModels
                 error = verr;
                 return false;
             }
+            EditState before = BeginUndoStep();
             try
             {
                 _tpsn.ChangeTime(trophyId, time);
@@ -812,6 +837,7 @@ namespace TrophyPrompt.ViewModels
             }
             catch (Exception ex)
             {
+                RollBack(before);
                 error = ex.Message;
                 return false;
             }
@@ -830,6 +856,7 @@ namespace TrophyPrompt.ViewModels
                 error = "Lock the platinum first — it can't stay unlocked without the other base-game trophies.";
                 return false;
             }
+            EditState before = BeginUndoStep();
             try
             {
                 _tpsn.DeleteTrophyByID(trophyId);
@@ -840,6 +867,7 @@ namespace TrophyPrompt.ViewModels
             }
             catch (Exception ex)
             {
+                RollBack(before);
                 error = ex.Message;
                 return false;
             }
@@ -863,11 +891,20 @@ namespace TrophyPrompt.ViewModels
             {
                 return;
             }
+            EditState before = BeginUndoStep();
+            int locked = 0;
             TROPTRNS.TrophyInfo? ti = _tpsn.PopTrophy();
             while (ti.HasValue)
             {
                 _tusr.LockTrophy(ti.Value.TrophyID);
+                locked++;
                 ti = _tpsn.PopTrophy();
+            }
+            if (locked == 0)
+            {
+                DiscardUndoStep(before);
+                StatusMessage = "Nothing to lock.";
+                return;
             }
             MarkEdited();
             RebuildTrophyList();
@@ -886,43 +923,66 @@ namespace TrophyPrompt.ViewModels
             {
                 return;
             }
+            // The folder can be closed while the confirm dialog is open.
+            if (!_isOpen || _tconf == null)
+            {
+                return;
+            }
             Random rand = Random.Shared;
-            // Bound by TROPCONF: TROPUSR may hold more slots than the game has
-            // trophies, and those used to be unlocked as phantom trophies (or
-            // indexed TROPCONF out of range and crashed the command).
-            int count = _tconf.Count;
-            int i;
-            for (i = 1; i < count && _tconf[i].gid == 0; i++)
+            // Up to now, not to whenever the folder was opened.
+            DateTime randomEnd = DateTime.Now > _ps3Time ? DateTime.Now : _ps3Time.AddDays(1);
+            EditState before = BeginUndoStep();
+            try
             {
-                if (!IsTrophyGot(i))
+                // Bound by TROPCONF: TROPUSR may hold more slots than the game has
+                // trophies, and those used to be unlocked as phantom trophies (or
+                // indexed TROPCONF out of range and crashed the command).
+                int count = _tconf.Count;
+                int i;
+                for (i = 1; i < count && _tconf[i].gid == 0; i++)
                 {
-                    // Same timestamp in both tables - they used to get two different
-                    // random values, leaving TROPUSR and TROPTRNS out of sync.
-                    DateTime t = new DateTime(TrophyUtility.LongRandom(_ps3Time.Ticks, _randomEndTime.Ticks, rand));
-                    _tusr.UnlockTrophy(i, t);
-                    _tpsn.PutTrophy(i, _tusr.trophyTypeTable[i].Type, t);
+                    if (!IsTrophyGot(i))
+                    {
+                        // Same timestamp in both tables - they used to get two different
+                        // random values, leaving TROPUSR and TROPTRNS out of sync.
+                        DateTime t = new DateTime(TrophyUtility.LongRandom(_ps3Time.Ticks, randomEnd.Ticks, rand));
+                        // TROPTRNS first: it is the one that can refuse the time,
+                        // and TROPUSR must not be left unlocked when it does.
+                        _tpsn.PutTrophy(i, _tusr.trophyTypeTable[i].Type, t);
+                        _tusr.UnlockTrophy(i, t);
+                    }
                 }
-            }
-            if (count > 0 && !IsTrophyGot(0))
-            {
-                DateTime last = LastTrophyTime().AddSeconds(1);
-                _tusr.UnlockTrophy(0, last);
-                _tpsn.PutTrophy(0, _tusr.trophyTypeTable[0].Type, last);
-            }
-            for (; i < count; i++)
-            {
-                if (!IsTrophyGot(i))
+                if (count > 0 && !IsTrophyGot(0))
                 {
-                    // Same timestamp in both tables - they used to get two different
-                    // random values, leaving TROPUSR and TROPTRNS out of sync.
-                    DateTime t = new DateTime(TrophyUtility.LongRandom(_ps3Time.Ticks, _randomEndTime.Ticks, rand));
-                    _tusr.UnlockTrophy(i, t);
-                    _tpsn.PutTrophy(i, _tusr.trophyTypeTable[i].Type, t);
+                    DateTime last = LastTrophyTime().AddSeconds(1);
+                    _tpsn.PutTrophy(0, _tusr.trophyTypeTable[0].Type, last);
+                    _tusr.UnlockTrophy(0, last);
                 }
+                for (; i < count; i++)
+                {
+                    if (!IsTrophyGot(i))
+                    {
+                        // Same timestamp in both tables - they used to get two different
+                        // random values, leaving TROPUSR and TROPTRNS out of sync.
+                        DateTime t = new DateTime(TrophyUtility.LongRandom(_ps3Time.Ticks, randomEnd.Ticks, rand));
+                        // TROPTRNS first: it is the one that can refuse the time,
+                        // and TROPUSR must not be left unlocked when it does.
+                        _tpsn.PutTrophy(i, _tusr.trophyTypeTable[i].Type, t);
+                        _tusr.UnlockTrophy(i, t);
+                    }
+                }
+                MarkEdited();
+                RebuildTrophyList();
+                StatusMessage = "Instant platinum applied.";
             }
-            MarkEdited();
-            RebuildTrophyList();
-            StatusMessage = "Instant platinum applied.";
+            catch (Exception ex)
+            {
+                // Leave both tables exactly as they were before the command.
+                RollBack(before);
+                RebuildTrophyList();
+                StatusMessage = "Unlock All failed: " + ex.Message;
+            }
+            NotifyUndoChanged();
         }
 
         [RelayCommand]
@@ -1021,30 +1081,46 @@ namespace TrophyPrompt.ViewModels
             {
                 return;
             }
-            RunBatch(() =>
+            DateTime next = BatchCustomTime;
+            int failed = RunBatch(() =>
             {
+                int f = 0;
                 // Platinum (id 0) goes last: it can only unlock after the rest.
                 foreach (int i in ImportOrder.PlatinumLast(Trophies.Count, _tconf.HasPlatinium))
                 {
+                    bool ok;
                     if (!IsTrophyGot(i))
                     {
-                        UnlockTrophy(i, BatchCustomTime, out _);
-                        BatchCustomTime = BatchCustomTime.AddMinutes(1);
+                        ok = UnlockTrophy(i, next, out _);
                     }
                     else if (!IsTrophySync(i))
                     {
-                        ChangeTrophyTime(i, BatchCustomTime, out _);
-                        BatchCustomTime = BatchCustomTime.AddMinutes(1);
+                        ok = ChangeTrophyTime(i, next, out _);
                     }
+                    else
+                    {
+                        continue;
+                    }
+                    if (!ok)
+                    {
+                        f++;
+                    }
+                    next = next.AddMinutes(1);
                 }
-                return 0;
+                return f;
             });
-            StatusMessage = "Batch custom time applied.";
+            // Once, not per trophy: the picker used to re-render on every step.
+            BatchCustomTime = next;
+            StatusMessage = failed == 0
+                ? "Batch custom time applied."
+                : "Batch custom time applied (" + failed + " trophies could not be changed).";
         }
 
         private int RunBatch(Func<int> body)
         {
             int? selected = SelectedTrophy?.Id;
+            EditState before = BeginUndoStep();
+            int generation = _editGeneration;
             _suspendRebuild = true;
             try
             {
@@ -1053,6 +1129,11 @@ namespace TrophyPrompt.ViewModels
             finally
             {
                 _suspendRebuild = false;
+                if (generation == _editGeneration)
+                {
+                    DiscardUndoStep(before);
+                }
+                NotifyUndoChanged();
                 RebuildTrophyList();
                 if (selected.HasValue)
                 {
@@ -1065,6 +1146,109 @@ namespace TrophyPrompt.ViewModels
         {
             _haveBeenEdited = true;
             _editGeneration++;
+        }
+
+        // ---------- Undo / redo ----------
+        private EditState CaptureState()
+        {
+            return new EditState { Trns = _tpsn.CreateSnapshot(), Usr = _tusr.CreateSnapshot() };
+        }
+
+        private void ApplyState(EditState state)
+        {
+            _tpsn.RestoreSnapshot(state.Trns);
+            _tusr.RestoreSnapshot(state.Usr);
+        }
+
+        // Records the state before an edit. Inside a batch the batch itself
+        // holds the one step, so single edits record nothing.
+        private EditState BeginUndoStep()
+        {
+            if (_suspendRebuild || _tpsn == null || _tusr == null)
+            {
+                return null;
+            }
+            EditState state = CaptureState();
+            _history.Record(state);
+            NotifyUndoChanged();
+            return state;
+        }
+
+        private void DiscardUndoStep(EditState before)
+        {
+            if (before != null)
+            {
+                _history.DiscardLast();
+                NotifyUndoChanged();
+            }
+        }
+
+        // A failed edit can leave one table changed and the other not; put
+        // both back and forget the step.
+        private void RollBack(EditState before)
+        {
+            if (before == null)
+            {
+                return;
+            }
+            try
+            {
+                ApplyState(before);
+            }
+            catch
+            {
+            }
+            DiscardUndoStep(before);
+        }
+
+        private void NotifyUndoChanged()
+        {
+            OnPropertyChanged(nameof(CanUndo));
+            OnPropertyChanged(nameof(CanRedo));
+        }
+
+        [RelayCommand]
+        private void Undo()
+        {
+            if (!_isOpen || _tpsn == null)
+            {
+                return;
+            }
+            if (!_history.TryUndo(CaptureState(), out EditState state))
+            {
+                StatusMessage = "Nothing to undo.";
+                return;
+            }
+            RestoreAfterHistoryStep(state, "Undone.");
+        }
+
+        [RelayCommand]
+        private void Redo()
+        {
+            if (!_isOpen || _tpsn == null)
+            {
+                return;
+            }
+            if (!_history.TryRedo(CaptureState(), out EditState state))
+            {
+                StatusMessage = "Nothing to redo.";
+                return;
+            }
+            RestoreAfterHistoryStep(state, "Redone.");
+        }
+
+        private void RestoreAfterHistoryStep(EditState state, string message)
+        {
+            int? selected = SelectedTrophy?.Id;
+            ApplyState(state);
+            MarkEdited();
+            RebuildTrophyList();
+            if (selected.HasValue)
+            {
+                SelectedTrophy = Trophies.FirstOrDefault(t => t.Id == selected.Value);
+            }
+            NotifyUndoChanged();
+            StatusMessage = message;
         }
 
         private DateTime CurrentTime(int id)
@@ -1390,6 +1574,7 @@ namespace TrophyPrompt.ViewModels
             _pathTemp = string.Empty;
             _haveBeenEdited = false;
             _isOpen = false;
+            _history.Clear();
             // Legacy parity: decrypted temp copies must not accumulate in %TEMP%.
             DeleteTempRoot(tempToDelete);
             void clear()
@@ -1409,6 +1594,7 @@ namespace TrophyPrompt.ViewModels
                 CurrentFolder = string.Empty;
                 StatusMessage = "No folder loaded.";
                 OnPropertyChanged(nameof(IsOpen));
+                NotifyUndoChanged();
                 if (HostWindow != null)
                 {
                     HostWindow.Title = "TrophyPrompt";

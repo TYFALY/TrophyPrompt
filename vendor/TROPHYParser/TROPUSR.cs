@@ -260,6 +260,60 @@ namespace TROPHYParser
 
         }
 
+        // Deep copy of everything an edit can change, for undo (see TROPTRNS).
+        public sealed class Snapshot
+        {
+            internal List<TrophyTimeInfo> Times;
+            internal TrophyListInfo ListInfo;
+            internal uint[] Rate;
+            internal UnknowType7 Type7;
+        }
+
+        public Snapshot CreateSnapshot()
+        {
+            var times = new List<TrophyTimeInfo>(trophyTimeInfoTable.Count);
+            foreach (TrophyTimeInfo t in trophyTimeInfoTable)
+            {
+                times.Add(t.StructToBytes().ToStruct<TrophyTimeInfo>());
+            }
+            return new Snapshot
+            {
+                Times = times,
+                ListInfo = Copy(trophyListInfo),
+                Rate = (uint[])AchievementRate.Clone(),
+                Type7 = Copy(unknowType7),
+            };
+        }
+
+        // A block missing from the file (RPCS3 has no type 7) leaves its
+        // struct's arrays null, which the marshaller can't copy; such a block
+        // is never edited, so sharing it is safe.
+        private static T Copy<T>(T value) where T : struct
+        {
+            try
+            {
+                return value.StructToBytes().ToStruct<T>();
+            }
+            catch (ArgumentException)
+            {
+                return value;
+            }
+        }
+
+        public void RestoreSnapshot(Snapshot snapshot)
+        {
+            if (snapshot == null)
+                throw new ArgumentNullException(nameof(snapshot));
+            trophyTimeInfoTable.Clear();
+            foreach (TrophyTimeInfo t in snapshot.Times)
+            {
+                trophyTimeInfoTable.Add(t.StructToBytes().ToStruct<TrophyTimeInfo>());
+            }
+            trophyListInfo = Copy(snapshot.ListInfo);
+            AchievementRate = (uint[])snapshot.Rate.Clone();
+            unknowType7 = Copy(snapshot.Type7);
+        }
+
         #region Structs
         [System.Runtime.InteropServices.StructLayoutAttribute(System.Runtime.InteropServices.LayoutKind.Sequential)]
         public struct Header
@@ -428,7 +482,7 @@ namespace TROPHYParser
                     }
                     else
                     {
-                        return realDateTime.AddHours(TimeZoneInfo.Local.BaseUtcOffset.Hours);
+                        return PsTime.ToLocal(realDateTime);
                     }
                 }
                 set
@@ -439,7 +493,7 @@ namespace TROPHYParser
                     }
                     else
                     {
-                        long temp = value.AddHours(-TimeZoneInfo.Local.BaseUtcOffset.Hours).Ticks;
+                        long temp = PsTime.ToUtc(value).Ticks;
                         Array.Copy(BitConverter.GetBytes((temp / 10).ChangeEndian()), 0, _listCreateTime, 0, 8);
                         Array.Copy(BitConverter.GetBytes((temp / 10).ChangeEndian()), 0, _listCreateTime, 8, 8);
                     }
@@ -460,7 +514,7 @@ namespace TROPHYParser
                     }
                     else
                     {
-                        return realDateTime.AddHours(TimeZoneInfo.Local.BaseUtcOffset.Hours);
+                        return PsTime.ToLocal(realDateTime);
                     }
                 }
                 set
@@ -471,7 +525,7 @@ namespace TROPHYParser
                     }
                     else
                     {
-                        long temp = value.AddHours(-TimeZoneInfo.Local.BaseUtcOffset.Hours).Ticks;
+                        long temp = PsTime.ToUtc(value).Ticks;
                         Array.Copy(BitConverter.GetBytes((temp / 10).ChangeEndian()), 0, _listLastUpdateTime, 0, 8);
                         Array.Copy(BitConverter.GetBytes((temp / 10).ChangeEndian()), 0, _listLastUpdateTime, 8, 8);
                     }
@@ -496,7 +550,7 @@ namespace TROPHYParser
                     }
                     else
                     {
-                        return realDateTime.AddHours(TimeZoneInfo.Local.BaseUtcOffset.Hours);
+                        return PsTime.ToLocal(realDateTime);
                     }
                 }
                 set
@@ -507,7 +561,7 @@ namespace TROPHYParser
                     }
                     else
                     {
-                        long temp = value.AddHours(-TimeZoneInfo.Local.BaseUtcOffset.Hours).Ticks;
+                        long temp = PsTime.ToUtc(value).Ticks;
                         Array.Copy(BitConverter.GetBytes((temp / 10).ChangeEndian()), 0, _listLastGetTrophyTime, 0, 8);
                         Array.Copy(BitConverter.GetBytes((temp / 10).ChangeEndian()), 0, _listLastGetTrophyTime, 8, 8);
                     }
@@ -604,7 +658,7 @@ namespace TROPHYParser
                     }
                     else
                     {
-                        return realDateTime.AddHours(TimeZoneInfo.Local.BaseUtcOffset.Hours);
+                        return PsTime.ToLocal(realDateTime);
                     }
                 }
                 set
@@ -615,7 +669,7 @@ namespace TROPHYParser
                     }
                     else
                     {
-                        long temp = value.AddHours(-TimeZoneInfo.Local.BaseUtcOffset.Hours).Ticks;
+                        long temp = PsTime.ToUtc(value).Ticks;
                         Array.Copy(BitConverter.GetBytes((temp / 10).ChangeEndian()), 0, _getTime, 0, 8);
                         Array.Copy(BitConverter.GetBytes((temp / 10).ChangeEndian()), 0, _getTime, 8, 8);
                     }
@@ -678,7 +732,7 @@ namespace TROPHYParser
                     }
                     else
                     {
-                        return realDateTime.AddHours(TimeZoneInfo.Local.BaseUtcOffset.Hours);
+                        return PsTime.ToLocal(realDateTime);
                     }
                 }
                 set
@@ -689,7 +743,7 @@ namespace TROPHYParser
                     }
                     else
                     {
-                        long temp = value.AddHours(-TimeZoneInfo.Local.BaseUtcOffset.Hours).Ticks;
+                        long temp = PsTime.ToUtc(value).Ticks;
                         Array.Copy(BitConverter.GetBytes((temp / 10).ChangeEndian()), 0, _lastSyncTime, 0, 8);
                     }
                 }
